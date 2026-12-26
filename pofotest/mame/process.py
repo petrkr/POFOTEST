@@ -69,8 +69,11 @@ def machine_info(mame, system="pofo"):
                 if slot.get("name") == "exp":
                     exps = {o.get("name") for o in slot.findall("slotoption")}
         except Exception:
-            pass
-        _listxml_cache[key] = (feats or [("graphics", "imperfect")], exps)
+            # -listxml failed: guess stock MAME's pofo (graphics imperfect).
+            # An empty list is valid (patched builds) and must stay empty,
+            # else pofo.cfg mismatches and the warning screen is shown.
+            feats = [("graphics", "imperfect")]
+        _listxml_cache[key] = (feats, exps)
     return _listxml_cache[key]
 
 
