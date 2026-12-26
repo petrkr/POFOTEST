@@ -1,24 +1,17 @@
-"""Run programs from a test card through ``RUN.BAT`` (BEGIN/END lines).
+"""Run programs through ``RUN.BAT`` of a test card (BEGIN/END lines).
 
-Variants: one source built several ways, e.g. ``{"DEF": "", "CC": "C"}``
-runs ``TMENU.COM`` / ``TMENUC.COM`` - the suffix is appended to the name.
+The program is run exactly as given: ``A``, ``A.EXE``, ``C:\\A.COM``.
 """
 
 from pofotest.mame.screen import Rows, ScreenTimeout
 
-DEFAULT_VARIANTS = {"DEF": ""}
-
-
 class Runner:
     """:param m: :class:`~pofotest.mame.mame.Mame`.
-    :param variants: name -> program name suffix.
-    :param artifacts: optional :class:`pofotest.mame.artifacts.Artifacts`."""
+    :param artifacts: optional :class:`pofotest.mame.artifacts.Artifacts`.
+    :param drive: drive holding ``RUN.BAT``."""
 
-    def __init__(self, m, variant="DEF", variants=None, artifacts=None, drive="A"):
+    def __init__(self, m, artifacts=None, drive="A"):
         self.m = m
-        self.variants = variants or DEFAULT_VARIANTS
-        self.variant = variant
-        self.suffix = self.variants[variant]
         self.artifacts = artifacts
         self.drive = drive
         self.name = None
@@ -37,8 +30,8 @@ class Runner:
         raise RuntimeError("no DOS prompt: machine state unknown")
 
     def start(self, name):
-        """Start base program ``name`` (the variant's suffix is added)."""
-        self.name = name + self.suffix
+        """Start program ``name`` (as typed at the DOS prompt)."""
+        self.name = name
         self.m.keys.type_line(f"{self.drive}:RUN {self.name}")
 
     def wait(self, needle, timeout=10.0) -> Rows:
@@ -59,7 +52,7 @@ class Runner:
         """Wait for ``END <name>``; returns the rows between BEGIN and END
         (all rows above END if the program cleared the screen), stripped,
         with ``.raw``/``.all`` of the whole screen."""
-        name = name + self.suffix if name else self.name
+        name = name or self.name
         rows = self.wait("END " + name, timeout)
         self.snap(rows, "final")
         # END may follow output that did not end with a newline

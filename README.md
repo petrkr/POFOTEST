@@ -17,7 +17,7 @@ pofotest/
   mame/keys.py     Keys (m.keys): press, combo, type_text/type_line
   mame/memory.py   Memory (m.memory): read/write, vram, screenshot
   mame/rom.py      Rom (m.rom): fileserver_start/exit, format_drive
-  mame/run.py      Runner: run a .COM via RUN.BAT (BEGIN/END), variants
+  mame/run.py      Runner: run a program via RUN.BAT (BEGIN/END)
   mame/artifacts.py Artifacts: per-test screenshots/text/VRAM
   card.py          FAT12 card images (mtools), test card (AUTOEXEC id + RUN.BAT)
   smartcable.py    client for -exp smartcable (TCP 9997): bytes, Port C, ROM block framing
@@ -120,12 +120,11 @@ pytest_plugins = ["pofotest.pytest_plugin"]
 [pytest]
 # image path, or: blank (unformatted) / empty (formatted, no files)
 pofotest_card = build/ccma_ram
-pofotest_variants = DEF= CC=C
 pofotest_exp = smartcable
 ```
 
 Fixtures: `pofo_cfg`, `mame` (launched + booted `Mame`), `run_dir`, `artifacts`,
-`variant`, `runner` (alias `com`), `run_com`, `smartcable`, `portbridge`.
+`runner` (alias `com`), `run_com`, `smartcable`, `portbridge`.
 Markers: `pofo_exp(name)`, `pofo_fresh`. Environment: see
 `pofotest/pytest_plugin.py`.
 

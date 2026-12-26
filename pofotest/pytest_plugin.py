@@ -7,7 +7,6 @@ ini keys (pytest.ini of the test directory, paths relative to it):
     pofotest_card       A: card: image built by make, or ``blank`` (unformatted),
                         ``empty`` (formatted, no files); unset = no card
     pofotest_card_id    card id file (default <card>.id; empty+missing = no check)
-    pofotest_variants   e.g. "DEF= CC=C" (name=program suffix)
     pofotest_exp        expansion: smartcable | pofo_bridge | ...
     pofotest_run_base   run directories (default build/run)
     pofotest_timeout    wall-clock limit of the MAME session in s (default 240)
@@ -24,7 +23,7 @@ Environment:
     MAME, MAME_ROMPATH  binary and ROM path
 
 Fixtures: ``pofo_cfg``, ``mame`` (launched + booted :class:`pofotest.mame.mame.Mame`),
-``run_dir``, ``artifacts``, ``variant``, ``runner`` (alias ``com``),
+``run_dir``, ``artifacts``, ``runner`` (alias ``com``),
 ``run_com``, ``smartcable``, ``portbridge``.
 
 Markers:
@@ -65,8 +64,6 @@ class Config:
         self.card = card_v if card_v in CARD_KEYWORDS else path(card_v)
         self.card_id = path(ini("pofotest_card_id")) or (
             self.card + ".id" if self.card and card_v not in CARD_KEYWORDS else None)
-        self.variants = dict(v.split("=", 1) if "=" in v else (v, "")
-                             for v in ini("pofotest_variants").split()) or {"DEF": ""}
         self.exp_wanted = ini("pofotest_exp") or None
         self.run_base = path(ini("pofotest_run_base") or "build/run")
         self.timeout = int(os.getenv("POFOTEST_TIMEOUT") or ini("pofotest_timeout") or 240)
@@ -94,7 +91,6 @@ def pytest_addoption(parser):
     g.addoption("--pofo-attach", dest="pofo_attach", default=None, metavar="RUN_DIR")
     parser.addini("pofotest_card", "A: card image | blank | empty", default="")
     parser.addini("pofotest_card_id", "card id file", default="")
-    parser.addini("pofotest_variants", "NAME=SUFFIX ...", default="DEF=")
     parser.addini("pofotest_exp", "MAME -exp option", default="")
     parser.addini("pofotest_run_base", "run directories", default="build/run")
     parser.addini("pofotest_timeout", "session wall-clock limit (s)", default="240")
@@ -115,12 +111,6 @@ def pytest_runtest_setup(item):
             pytest.skip(cfg.exp_skip or f"session runs without -exp {m.args[0]}")
     if item.get_closest_marker("pofo_fresh") and cfg.mode == "attach":
         pytest.skip("attach mode: machine state is not fresh")
-
-
-def pytest_generate_tests(metafunc):
-    if "variant" in metafunc.fixturenames:
-        names = list(metafunc.config._pofotest.variants)
-        metafunc.parametrize("variant", names, ids=names)
 
 
 @pytest.fixture(scope="session")
@@ -170,12 +160,9 @@ def artifacts(mame, run_dir, request):
 
 
 @pytest.fixture
-def runner(mame, artifacts, request, pofo_cfg):
-    """:class:`pofotest.mame.run.Runner` for the test's ``variant`` (if the test
-    uses it), at an empty DOS prompt."""
-    variant = request.getfixturevalue("variant") if "variant" in request.fixturenames \
-        else next(iter(pofo_cfg.variants))
-    r = Runner(mame, variant, pofo_cfg.variants, artifacts)
+def runner(mame, artifacts):
+    """:class:`pofotest.mame.run.Runner` at an empty DOS prompt."""
+    r = Runner(mame, artifacts)
     try:
         r.ensure_prompt()
     except RuntimeError as e:
