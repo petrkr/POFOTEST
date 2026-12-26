@@ -10,6 +10,7 @@ ini keys (pytest.ini of the test directory, paths relative to it):
     pofotest_exp        expansion: smartcable | pofo_bridge | ...
     pofotest_run_base   run directories (default build/run)
     pofotest_timeout    wall-clock limit of the MAME session in s (default 240)
+    pofotest_ready_timeout  wall s for the Lua server's first reply (default 15)
     pofotest_mame_args  extra MAME arguments
 
 Environment:
@@ -18,6 +19,7 @@ Environment:
     POFOTEST_ATTACH     run dir of a running instance (mode attach)
     POFOTEST_HOLD=1     window mode: leave MAME open after the session
     POFOTEST_KEEP_RUN=1 keep NVRAM in the run dir
+    POFOTEST_READY_TIMEOUT  overrides pofotest_ready_timeout
     MAME, MAME_ROMPATH  binary and ROM path
 
 Fixtures: ``pofo_cfg``, ``mame`` (launched + booted :class:`pofotest.mame.mame.Mame`),
@@ -61,6 +63,8 @@ class Config:
         self.exp_wanted = ini("pofotest_exp") or None
         self.run_base = path(ini("pofotest_run_base") or "build/run")
         self.timeout = int(os.getenv("POFOTEST_TIMEOUT") or ini("pofotest_timeout") or 240)
+        self.ready_timeout = float(os.getenv("POFOTEST_READY_TIMEOUT")
+                                   or ini("pofotest_ready_timeout") or 15)
         self.mame_args = ini("pofotest_mame_args")
         self.mame = os.getenv("MAME", "mame")
         self.hold = os.getenv("POFOTEST_HOLD") == "1" and self.mode == "window"
@@ -87,6 +91,7 @@ def pytest_addoption(parser):
     parser.addini("pofotest_exp", "MAME -exp option", default="")
     parser.addini("pofotest_run_base", "run directories", default="build/run")
     parser.addini("pofotest_timeout", "session wall-clock limit (s)", default="240")
+    parser.addini("pofotest_ready_timeout", "Lua server first reply limit (s)", default="15")
     parser.addini("pofotest_mame_args", "extra MAME args", type="args", default=[])
 
 
@@ -135,7 +140,8 @@ def mame(pofo_cfg):
     cid = card.read_id(cfg.card_id) if cfg.card_id and os.path.isfile(cfg.card_id) else None
     m = Mame(mame=cfg.mame, window=cfg.mode == "window", nvram="fresh",
              card_a=cfg.card, exp=cfg.exp, extra_args=cfg.mame_args,
-             run_base=cfg.run_base, timeout=cfg.timeout, hold=cfg.hold).launch()
+             run_base=cfg.run_base, timeout=cfg.timeout, hold=cfg.hold,
+             ready_timeout=cfg.ready_timeout).launch()
     try:
         m.boot(card_id=cid)
         yield m

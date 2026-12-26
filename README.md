@@ -75,6 +75,7 @@ running and closes on exit.
 | `exp` | `"smartcable"`, `"pofo_bridge"`, ... (checked against `-listxml`) |
 | `timeout` | wall-clock limit (Lua watchdog + kill); `None` = none |
 | `hold` | on close wait for the user to close MAME |
+| `ready_timeout` | wall s for the Lua server's first reply (default 15); MAME running but silent (UI warning screen, bad ROMs) is killed with a clear error |
 | `mame`, `rompath`, `extra_args`, `run_dir`, `run_base`, `cmd_timeout` | binary, ROM path, extra args, run dirs, per-command timeout |
 
 ## MAME run modes

@@ -93,7 +93,7 @@ class Ctl:
                 raise MameGone("MAME exited")
             time.sleep(0.005)
 
-    def wait_ready(self, timeout=60.0) -> None:
+    def wait_ready(self, timeout=15.0) -> None:
         """Wait for the server's ``MAMECTL_READY`` line (fresh launch)."""
         for line in self._lines(time.monotonic() + timeout):
             if line.startswith("MAMECTL_READY"):

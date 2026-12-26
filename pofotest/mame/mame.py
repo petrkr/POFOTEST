@@ -14,7 +14,7 @@ from pofotest.mame.screen import Screen
 _DEFAULTS = dict(mame=None, rompath=None, window=False, throttle=None,
                  nvram="fresh", card_a=None, exp=None, extra_args=(),
                  run_dir=None, run_base=None, timeout=240, hold=False,
-                 cmd_timeout=30.0)
+                 cmd_timeout=30.0, ready_timeout=15.0)
 
 
 class Mame:
@@ -38,6 +38,9 @@ class Mame:
         ``None`` = no limit (implied by ``hold``).
     :param hold: on close, wait for MAME to exit instead of exiting it.
     :param cmd_timeout: default timeout of one Lua command in seconds.
+    :param ready_timeout: wall seconds to wait for the Lua server's first
+        reply after start; MAME is killed if it runs but does not answer
+        (UI warning screen, bad ROM set, ...).
 
     :attr keys: :class:`~pofotest.mame.keys.Keys`
     :attr screen: :class:`~pofotest.mame.screen.Screen`
@@ -93,7 +96,17 @@ class Mame:
             self.ctl = Ctl(s.cmd_dir, c["cmd_timeout"],
                            alive=lambda: s.proc.poll() is None,
                            log_path=os.path.join(s.run_dir, "ctl.log"))
-            self.ctl.wait_ready()
+            try:
+                self.ctl.wait_ready(c["ready_timeout"])
+            except TimeoutError:
+                if s.proc.poll() is None:
+                    s.proc.kill()
+                    s.proc.wait()
+                    raise TimeoutError(
+                        f"MAME is running but the Lua server does not answer within "
+                        f"{c['ready_timeout']} s (UI warning screen? missing/bad ROM?)"
+                    ) from None
+                raise
             if timeout:
                 self.ctl.run(f"h.watchdog({int(timeout)})")
         except BaseException as e:
@@ -105,7 +118,9 @@ class Mame:
                         tail = "".join(f.readlines()[-10:])
                 except OSError:
                     tail = ""
-                raise RuntimeError(f"MAME failed to start ({e}); "
+                rc = s.proc.poll()
+                raise RuntimeError(f"MAME failed to start: {e}"
+                                   f"{f' (exit code {rc})' if rc is not None else ''}; "
                                    f"{s.run_dir}/console.log:\n{tail}") from e
             raise
         return self
