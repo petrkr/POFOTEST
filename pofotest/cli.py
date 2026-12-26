@@ -24,8 +24,7 @@ def _card_arg(v):
 def cmd_start(a):
     m = Mame(window=not a.headless, nvram=a.nvram,
              card_a=a.files if a.files else _card_arg(a.card), exp=a.exp,
-             run_dir=a.run_dir, run_base=a.run_base, hold=True,
-             throttle=False if a.nothrottle else None).launch()
+             run_dir=a.run_dir, run_base=a.run_base, hold=True).launch()
     print(m.run_dir, flush=True)
     try:
         if a.boot:
@@ -82,7 +81,6 @@ def main(argv=None):
 
     s = sub.add_parser("start")
     s.add_argument("--headless", action="store_true")
-    s.add_argument("--nothrottle", action="store_true")
     s.add_argument("--nvram", default="fresh", help="fresh | keep | PATH")
     s.add_argument("--card", default=None,
                    help="none | blank | empty | keep | IMAGE (or give FILES)")

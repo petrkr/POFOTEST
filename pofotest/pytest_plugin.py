@@ -11,6 +11,8 @@ ini keys (pytest.ini of the test directory, paths relative to it):
     pofotest_run_base   run directories (default build/run)
     pofotest_timeout    wall-clock limit of the MAME session in s (default 240)
     pofotest_ready_timeout  wall s for the Lua server's first reply (default 15)
+    pofotest_fast_boot  true = boot unthrottled (default false); tests always
+                        start at real speed (reset before each test using ``mame``)
     pofotest_mame_args  extra MAME arguments
 
 Environment:
@@ -69,6 +71,7 @@ class Config:
         self.timeout = int(os.getenv("POFOTEST_TIMEOUT") or ini("pofotest_timeout") or 240)
         self.ready_timeout = float(os.getenv("POFOTEST_READY_TIMEOUT")
                                    or ini("pofotest_ready_timeout") or 15)
+        self.fast_boot = ini("pofotest_fast_boot")
         self.mame_args = ini("pofotest_mame_args")
         self.mame = os.getenv("MAME", "mame")
         self.hold = os.getenv("POFOTEST_HOLD") == "1" and self.mode == "window"
@@ -95,6 +98,7 @@ def pytest_addoption(parser):
     parser.addini("pofotest_run_base", "run directories", default="build/run")
     parser.addini("pofotest_timeout", "session wall-clock limit (s)", default="240")
     parser.addini("pofotest_ready_timeout", "Lua server first reply limit (s)", default="15")
+    parser.addini("pofotest_fast_boot", "boot unthrottled", type="bool", default=False)
     parser.addini("pofotest_mame_args", "extra MAME args", type="args", default=[])
 
 
@@ -140,7 +144,10 @@ def mame(pofo_cfg):
              run_base=cfg.run_base, timeout=cfg.timeout, hold=cfg.hold,
              ready_timeout=cfg.ready_timeout).launch()
     try:
+        if cfg.fast_boot:
+            m.throttle(False)
         m.boot(card_id=cid)
+        m.throttle(True, 1.0)
         yield m
     finally:
         m.close()
@@ -216,3 +223,11 @@ def portbridge(_pofo_portbridge):
     before each test."""
     _pofo_portbridge.events(clear=True)
     return _pofo_portbridge
+
+
+@pytest.fixture(autouse=True)
+def _pofo_real_speed(request):
+    """Every test using ``mame`` starts at real speed (a previous test may
+    have called ``mame.throttle(False)``)."""
+    if "mame" in request.fixturenames:
+        request.getfixturevalue("mame").throttle(True, 1.0)

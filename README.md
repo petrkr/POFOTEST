@@ -55,6 +55,7 @@ running and closes on exit.
 |---|---|
 | `m.boot(language, date, time, card_id, timeout, trace)` | boot to the DOS prompt, returns drive letter |
 | `m.reset()` | soft reset; call `m.boot()` afterwards |
+| `m.throttle(on=True, rate=None)` | speed at run time; MAME always starts at real speed, `throttle(False)` = as fast as possible |
 | `m.keys` | `press`, `combo`, `type_text`, `type_line`, `release_all` |
 | `m.screen` | `read`, `wait`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`; `print(m.screen)` |
 | `m.memory` | `read`, `write`, `vram`, `screenshot` |
@@ -69,7 +70,6 @@ running and closes on exit.
 | option | values |
 |---|---|
 | `window` | `False` = `-video none` (default), `True` = window |
-| `throttle` | default = `window` (real speed in a window, unthrottled headless) |
 | `nvram` | `"fresh"`, `"keep"` (reuse `run_dir`), path to copy from |
 | `card_a` | `None` (no card), `"keep"`, `"blank"` (unformatted), `"empty"` (formatted), image path, list of files |
 | `exp` | `"smartcable"`, `"pofo_bridge"`, ... (checked against `-listxml`) |
@@ -120,6 +120,8 @@ pytest_plugins = ["pofotest.pytest_plugin"]
 [pytest]
 # image path, or: blank (unformatted) / empty (formatted, no files)
 pofotest_card = build/ccma_ram
+# optional: boot unthrottled; every test using `mame` starts at real speed
+pofotest_fast_boot = true
 pofotest_exp = smartcable
 ```
 

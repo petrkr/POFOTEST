@@ -11,7 +11,7 @@ from pofotest.mame.memory import Memory
 from pofotest.mame.rom import Rom
 from pofotest.mame.screen import Screen
 
-_DEFAULTS = dict(mame=None, rompath=None, window=False, throttle=None,
+_DEFAULTS = dict(mame=None, rompath=None, window=False,
                  nvram="fresh", card_a=None, exp=None, extra_args=(),
                  run_dir=None, run_base=None, timeout=240, hold=False,
                  cmd_timeout=30.0, ready_timeout=15.0)
@@ -26,7 +26,6 @@ class Mame:
     :param rompath: ROM path (default ``$MAME_ROMPATH``, else ``~/.mame/roms``;
         ``~/.mame/*.ini`` is never read).
     :param window: visible window instead of ``-video none``.
-    :param throttle: real speed (default: same as ``window``).
     :param nvram: ``"fresh"``, ``"keep"`` (reuse the run dir) or a path to
         copy NVRAM from.
     :param card_a: ``None`` (no card), ``"keep"``, ``"blank"``, ``"empty"``,
@@ -83,11 +82,10 @@ class Mame:
             c["run_dir"] = self.run_dir     # relaunch in the previous run dir
         mame = c["mame"] or os.getenv("MAME", "mame")
         rompath = c["rompath"] or os.getenv("MAME_ROMPATH") or os.path.expanduser("~/.mame/roms")
-        throttle = c["window"] if c["throttle"] is None else c["throttle"]
         hold = c["hold"]
         timeout = None if hold else c["timeout"]
         s = process.start(mame=mame, rompath=rompath, window=c["window"],
-                          throttle=throttle, nvram=c["nvram"], card_a=c["card_a"],
+                          nvram=c["nvram"], card_a=c["card_a"],
                           exp=c["exp"], extra_args=c["extra_args"],
                           run_dir=c["run_dir"], run_base=c["run_base"], timeout=timeout)
         self.run_dir, self.proc = s.run_dir, s.proc
@@ -200,6 +198,17 @@ class Mame:
     def eval(self, expr, timeout=None) -> str:
         """Evaluate a Lua expression; returns its ``tostring()`` value."""
         return self._need().eval(expr, timeout)
+
+    def throttle(self, on=True, rate=None) -> None:
+        """Emulation speed at run time. MAME always starts at real speed.
+
+        :param on: True = real speed, False = as fast as possible.
+        :param rate: speed factor while throttled (1.0 = real speed).
+        """
+        code = f"manager.machine.video.throttled = {'true' if on else 'false'}"
+        if rate is not None:
+            code += f"\nmanager.machine.video.throttle_rate = {float(rate)}"
+        self.lua(code)
 
     def settle(self, seconds) -> None:
         """Wait in emulated time."""

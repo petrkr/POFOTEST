@@ -103,7 +103,7 @@ def _hermetic_dirs(mame, run_dir):
     return d
 
 
-def build_cmd(mame, run_dir, *, rompath=None, window=False, throttle=False,
+def build_cmd(mame, run_dir, *, rompath=None, window=False,
               card=True, exp=None, extra=()):
     """MAME command line for a run directory (creates the hermetic dirs)."""
     d = _hermetic_dirs(mame, run_dir)
@@ -119,8 +119,6 @@ def build_cmd(mame, run_dir, *, rompath=None, window=False, throttle=False,
     if exp:
         cmd += ["-exp", exp]
     cmd += ["-window"] if window else ["-video", "none"]
-    if not throttle:
-        cmd.append("-nothrottle")
     if rompath:
         cmd += ["-rompath", rompath]
     return cmd + list(extra)
@@ -176,7 +174,7 @@ def prepare_nvram(run_dir, nvram, card_a):
     return True
 
 
-def start(*, mame, rompath, window, throttle, nvram, card_a, exp, extra_args,
+def start(*, mame, rompath, window, nvram, card_a, exp, extra_args,
           run_dir, run_base, timeout) -> Started:
     """Take the instance lock, prepare the run dir and spawn MAME.
 
@@ -197,7 +195,7 @@ def start(*, mame, rompath, window, throttle, nvram, card_a, exp, extra_args,
         shutil.rmtree(cmd_dir, ignore_errors=True)
         os.makedirs(cmd_dir)
         cmd = build_cmd(mame, run_dir, rompath=rompath, window=window,
-                        throttle=throttle, card=bool(has_card), exp=exp, extra=extra_args)
+                        card=bool(has_card), exp=exp, extra=extra_args)
         info = os.path.join(run_dir, "pofotest.json")
         with open(info, "w") as f:
             json.dump({"cmd": cmd, "pid": None, "exp": exp, "window": window}, f, indent=1)
