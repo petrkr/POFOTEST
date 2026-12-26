@@ -24,7 +24,7 @@ pofotest/
   portbridge.py    client for -exp pofo_bridge (TCP 9999): raw ports A/B/C
   cli.py           python -m pofotest start|screen|press|type|lua|card
   pytest_plugin.py fixtures + markers
-mk/pofotest.mk     make: pofotest_card, pofotest-venv
+pofotest.mk        make include: pofotest_card, pofotest-venv
 tests/             self-tests (offline + MAME smoke tests)
 ```
 
@@ -100,7 +100,7 @@ Makefile:
 
 ```make
 POFOTEST ?= ../POFOTEST
-include $(POFOTEST)/mk/pofotest.mk
+include $(POFOTEST)/pofotest.mk
 $(eval $(call pofotest_card,build/ccma_ram,$(COMS)))   # + build/ccma_ram.id
 ```
 
@@ -133,6 +133,6 @@ tests using `smartcable`/`portbridge`/`pofo_exp` are skipped.
 ## Self-tests
 
 ```sh
-make pofotest-venv -f mk/pofotest.mk   # or any venv with pytest
+make -f pofotest.mk pofotest-venv      # or any venv with pytest
 .venv/bin/python -m pytest             # MAME tests skip without MAME + pofo ROMs
 ```
