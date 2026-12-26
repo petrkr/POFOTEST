@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pofotest"
+version = "0.1.0"
+description = "Low-level test tools for Atari Portfolio software (MAME)"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+pytest = ["pytest>=7"]
+
+[project.scripts]
+pofotest = "pofotest.cli:main"
+
+# No pytest11 entry point on purpose: projects enable the plugin in their
+# conftest.py, so an old test directory in the same venv is unaffected.
+
+[tool.setuptools]
+packages = ["pofotest", "pofotest.mame"]
+
+[tool.setuptools.package-data]
+"pofotest.mame" = ["lua/*.lua"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"

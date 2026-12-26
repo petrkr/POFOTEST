@@ -1,0 +1,113 @@
+"""The 40x8 text screen, read from HD61830 VRAM."""
+
+import time
+
+COLS, ROWS = 40, 8
+
+
+class ScreenTimeout(TimeoutError):
+    """Expected text did not appear; ``.rows`` is the last screen."""
+
+    def __init__(self, msg, rows):
+        super().__init__(f"{msg}\n" + "\n".join(f"|{r}|" for r in rows))
+        self.rows = rows
+
+
+class Rows(list):
+    """8 text rows (str, 40 chars, non-printables as space).
+
+    :attr raw: the 320 VRAM bytes.
+    """
+
+    raw = b""
+
+    @classmethod
+    def from_vram(cls, data: bytes) -> "Rows":
+        rows = cls("".join(chr(b) if 32 <= b < 127 else " "
+                           for b in data[r * COLS:(r + 1) * COLS]) for r in range(ROWS))
+        rows.raw = bytes(data)
+        return rows
+
+    def raw_row(self, r) -> bytes:
+        return self.raw[r * COLS:(r + 1) * COLS]
+
+    def has(self, needle) -> bool:
+        return any(needle in r for r in self)
+
+    def find(self, needle):
+        """(row, col) of the first occurrence, or None."""
+        for i, r in enumerate(self):
+            c = r.find(needle)
+            if c >= 0:
+                return i, c
+        return None
+
+    def text(self) -> str:
+        return "\n".join(r.rstrip() for r in self)
+
+
+def prompt(rows):
+    """Drive letter of a DOS prompt (``"A>"``/``"c>"``) on the last
+    non-empty row, or None."""
+    for r in reversed(rows):
+        s = r.rstrip()
+        if s:
+            if len(s) == 2 and s[0].isalpha() and s[1] == ">":
+                return s[0].upper()
+            return None
+    return None
+
+
+class Screen:
+    """Screen of a :class:`~pofotest.mame.mame.Mame`; ``print(screen)`` draws a box."""
+
+    def __init__(self, m):
+        self.m = m
+
+    def read(self) -> Rows:
+        return Rows.from_vram(self.m.memory.vram(COLS * ROWS))
+
+    def __repr__(self):
+        return str(self)
+
+    def __str__(self):
+        edge = "+" + "-" * COLS + "+"
+        return "\n".join([edge, *(f"|{r}|" for r in self.read()), edge])
+
+    def wait_any(self, needles, timeout=10.0, step=0.1, emulated=True):
+        """Poll until one of ``needles`` (str or callable(rows)) matches.
+
+        Returns ``(needle, rows)``. ``timeout`` counts emulated seconds
+        (``emulated=True``, the waits run inside MAME) or wall seconds.
+        """
+        waited = 0.0
+        t_end = time.monotonic() + timeout
+        while True:
+            rows = self.read()
+            for n in needles:
+                if (n(rows) if callable(n) else rows.has(n)):
+                    return n, rows
+            if (waited >= timeout) if emulated else (time.monotonic() >= t_end):
+                raise ScreenTimeout(f"none of {needles!r} on screen", rows)
+            if emulated:
+                self.m.settle(step)
+                waited += step
+            else:
+                time.sleep(step)
+
+    def wait(self, needle, timeout=10.0, step=0.1) -> Rows:
+        """Wait until ``needle`` is on screen; returns the screen."""
+        return self.wait_any([needle], timeout, step)[1]
+
+    def wait_gone(self, needle, timeout=10.0, step=0.1) -> Rows:
+        """Wait until ``needle`` is no longer on screen."""
+        return self.wait_any([lambda r: not r.has(needle)], timeout, step)[1]
+
+    def wait_prompt(self, timeout=10.0, step=0.1) -> str:
+        """Wait for an empty DOS prompt; returns the drive letter."""
+        _, rows = self.wait_any([lambda r: prompt(r) is not None], timeout, step)
+        return prompt(rows)
+
+    def wait_change(self, before, timeout=5.0, step=0.05) -> Rows:
+        """Wait until the screen differs from ``before`` (Rows)."""
+        return self.wait_any([lambda r: r.raw != before.raw], timeout, step)[1]
