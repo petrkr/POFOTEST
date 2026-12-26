@@ -128,9 +128,15 @@ def build_cmd(mame, run_dir, *, rompath=None, window=False, throttle=False,
 
 def new_run_dir(base):
     os.makedirs(base, exist_ok=True)
-    d = os.path.join(base, time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}")
-    os.makedirs(d)
-    return d
+    stem = os.path.join(base, time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}")
+    d, n = stem, 1
+    while True:
+        try:
+            os.makedirs(d)
+            return d
+        except FileExistsError:
+            n += 1
+            d = f"{stem}-{n}"
 
 
 def prepare_nvram(run_dir, nvram, card_a):
