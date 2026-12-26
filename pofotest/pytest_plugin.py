@@ -4,7 +4,8 @@
 
 ini keys (pytest.ini of the test directory, paths relative to it):
 
-    pofotest_card       A: card image built by make (empty = no card)
+    pofotest_card       A: card: image built by make, or ``blank`` (unformatted),
+                        ``empty`` (formatted, no files); unset = no card
     pofotest_card_id    card id file (default <card>.id; empty+missing = no check)
     pofotest_variants   e.g. "DEF= CC=C" (name=program suffix)
     pofotest_exp        expansion: smartcable | pofo_bridge | ...
@@ -44,6 +45,10 @@ from pofotest.mame.process import supports_exp
 from pofotest.mame.run import Runner
 
 
+#: pofotest_card values passed to ``Mame(card_a=...)`` as they are
+CARD_KEYWORDS = ("blank", "empty")
+
+
 class Config:
     def __init__(self, config):
         root = str(config.rootpath)
@@ -56,8 +61,10 @@ class Config:
         if self.mode not in ("headless", "window", "attach"):
             raise pytest.UsageError(f"POFOTEST_MODE={self.mode!r}")
         self.attach_dir = config.getoption("pofo_attach") or os.getenv("POFOTEST_ATTACH")
-        self.card = path(ini("pofotest_card"))
-        self.card_id = path(ini("pofotest_card_id")) or (self.card + ".id" if self.card else None)
+        card_v = ini("pofotest_card")
+        self.card = card_v if card_v in CARD_KEYWORDS else path(card_v)
+        self.card_id = path(ini("pofotest_card_id")) or (
+            self.card + ".id" if self.card and card_v not in CARD_KEYWORDS else None)
         self.variants = dict(v.split("=", 1) if "=" in v else (v, "")
                              for v in ini("pofotest_variants").split()) or {"DEF": ""}
         self.exp_wanted = ini("pofotest_exp") or None
@@ -85,7 +92,7 @@ def pytest_addoption(parser):
     g.addoption("--pofo-mode", dest="pofo_mode", default=None,
                 choices=["headless", "window", "attach"])
     g.addoption("--pofo-attach", dest="pofo_attach", default=None, metavar="RUN_DIR")
-    parser.addini("pofotest_card", "A: card image", default="")
+    parser.addini("pofotest_card", "A: card image | blank | empty", default="")
     parser.addini("pofotest_card_id", "card id file", default="")
     parser.addini("pofotest_variants", "NAME=SUFFIX ...", default="DEF=")
     parser.addini("pofotest_exp", "MAME -exp option", default="")
@@ -135,7 +142,7 @@ def mame(pofo_cfg):
         finally:
             m.close()
         return
-    if cfg.card and not os.path.isfile(cfg.card):
+    if cfg.card and cfg.card not in CARD_KEYWORDS and not os.path.isfile(cfg.card):
         pytest.exit(f"{cfg.card} missing - build it first (pytest never builds)", returncode=4)
     cid = card.read_id(cfg.card_id) if cfg.card_id and os.path.isfile(cfg.card_id) else None
     m = Mame(mame=cfg.mame, window=cfg.mode == "window", nvram="fresh",

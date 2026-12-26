@@ -118,6 +118,7 @@ pytest_plugins = ["pofotest.pytest_plugin"]
 
 ```ini
 [pytest]
+# image path, or: blank (unformatted) / empty (formatted, no files)
 pofotest_card = build/ccma_ram
 pofotest_variants = DEF= CC=C
 pofotest_exp = smartcable
