@@ -4,6 +4,11 @@ import time
 
 COLS, ROWS = 40, 8
 
+#: ROM box-drawing codes (CP437): top-left, top-right, bottom-left,
+#: bottom-right, horizontal, vertical
+SINGLE = (0xDA, 0xBF, 0xC0, 0xD9, 0xC4, 0xB3)
+DOUBLE = (0xC9, 0xBB, 0xC8, 0xBC, 0xCD, 0xBA)
+
 
 class ScreenTimeout(TimeoutError):
     """Expected text did not appear; ``.rows`` is the last screen."""
@@ -40,6 +45,27 @@ class Rows(list):
             c = r.find(needle)
             if c >= 0:
                 return i, c
+        return None
+
+    def box_extent(self, row, col):
+        """Bottom-right ``(row, col)`` of the single or double box whose
+        top-left corner is at ``(row, col)``, or None if there is none.
+
+        Checks the four corners and the left edge only.
+        """
+        for tl, tr, bl, br, _, v in (SINGLE, DOUBLE):
+            if self.raw_row(row)[col] != tl:
+                continue
+            c = col + 1
+            while c < COLS and self.raw_row(row)[c] != tr:
+                c += 1
+            if c >= COLS:
+                return None
+            r = row + 1
+            while r < ROWS and self.raw_row(r)[col] == v:
+                r += 1
+            if r < ROWS and self.raw_row(r)[col] == bl and self.raw_row(r)[c] == br:
+                return (r, c)
         return None
 
     def text(self) -> str:
