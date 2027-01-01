@@ -3,11 +3,15 @@
 Handles the clean-NVRAM first boot (BIOS screen, language selection,
 DOS date/time prompts when there is no AUTOEXEC.BAT) as well as a boot
 with saved NVRAM. Every key is sent only after its screen is seen, and
-the next screen is awaited before going on: no fixed delays.
+the next screen is awaited before going on: no fixed delays. Keys go
+through the Lua helpers directly (ROM-paced, without the idle wait of
+:class:`~pofotest.mame.keys.Keys`): the language screen never halts the
+CPU, so an idle wait there would always run into its timeout.
 """
 
 import re
 
+from pofotest.mame.ctl import lua_str
 from pofotest.mame.screen import prompt
 
 # Card-less clean boot (verified, ROM 1.072): "Date: ... / New date
@@ -20,11 +24,17 @@ def _row_re(rx):
     return lambda rows: any(rx.search(r) for r in rows)
 
 
+def _press(m, key):
+    """Tap ``key`` (MAME field name or character), synchronised by the
+    caller on the next screen."""
+    m.lua(f"h.press({lua_str(key)})")
+
+
 def _answer(m, text):
     if text:
-        m.keys.type_line(text)
+        m.lua(f"h.type_line({lua_str(text)})")
     else:
-        m.keys.press("enter")
+        _press(m, "Enter")
 
 
 def clean(m, *, language="e", date=None, time=None, card_id=None,
@@ -32,8 +42,8 @@ def clean(m, *, language="e", date=None, time=None, card_id=None,
     """Boot to an empty DOS prompt; returns the prompt's drive letter.
     See :meth:`pofotest.mame.mame.Mame.boot`."""
     steps = [
-        ("bios", lambda r: r.has("BIOS:"), lambda: m.keys.press("enter")),
-        ("language", lambda r: r.has("English"), lambda: m.keys.press(language)),
+        ("bios", lambda r: r.has("BIOS:"), lambda: _press(m, "Enter")),
+        ("language", lambda r: r.has("English"), lambda: _press(m, language)),
         ("date", _row_re(_DATE), lambda: _answer(m, date)),
         ("time", _row_re(_TIME), lambda: _answer(m, time)),
     ]
