@@ -36,7 +36,7 @@ from pofotest.mame.mame import Mame
 from pofotest.mame.run import Runner
 from pofotest.mame.artifacts import Artifacts
 from pofotest.mame.ctl import Ctl, LuaError, MameGone
-from pofotest.mame.screen import Rows, ScreenTimeout, GraphicsTimeout, SINGLE, DOUBLE
+from pofotest.mame.screen import Rows, Seen, ScreenTimeout, GraphicsTimeout, SINGLE, DOUBLE
 from pofotest.mame.graphics import Bitmap, decode, from_ascii, compare
 from pofotest.mame.perf import Measurement
 from pofotest.mame.process import supports_exp
@@ -92,7 +92,7 @@ For interactive use without `with`: `m = Mame(window=True, timeout=None).launch(
 | `m.throttle(on=True, rate=None)` | speed at run time; `False` = as fast as possible |
 | `m.keys` | `press("down", "enter")`, `combo("atari", "s")`, `type_text`, `type_line`, `release_all`; each returns once the machine is idle again |
 | `m.wait_idle(timeout=4.0)` | emulated wait until the CPU stayed halted for 40 ms; True, or False on timeout (programs that busy-poll, e.g. a port, never halt: wait for their effect with `m.screen.wait*` instead) |
-| `m.screen` | `read() -> Rows`, `wait(needle)`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`, `lcd_graphics() -> Bitmap`, `wait_graphics(expected, region, timeout, step, source)`; `repr`/`print` draws the screen; timeouts raise `ScreenTimeout` / `GraphicsTimeout` |
+| `m.screen` | `read() -> Rows`, `wait(needle)`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`, `expect(*needles, timeout)`, `lcd_graphics() -> Bitmap`, `wait_graphics(expected, region, timeout, step, source)`; `repr`/`print` draws the screen; timeouts raise `ScreenTimeout` / `GraphicsTimeout` |
 | `m.memory` | `read`, `read_seg(seg, off, n)`, `write`, `vram`, `screenshot` |
 | `m.perf` | `measure(...)`: see Measurements |
 | `m.rom` | `fileserver_start`, `fileserver_exit`, `format_drive` |
@@ -100,6 +100,18 @@ For interactive use without `with`: `m = Mame(window=True, timeout=None).launch(
 | `m.run_dir`, `m.proc`, `m.ctl`, `m.alive()`, `m.wait()` | |
 
 `Keys(m)`, `Screen(m)`, `Memory(m)`, `Rom(m)`, `Perf(m)` also work standalone.
+
+Text that is on screen only briefly (a message shown while a key is
+handled, gone before `press()` returns) is caught with `expect`: a
+coroutine in MAME checks the text VRAM from the start of the block after
+every write to it; at the end of the block it waits at most `timeout`
+more emulated seconds, else raises `ScreenTimeout`.
+
+```python
+with m.screen.expect("Applied.", "Error") as s:
+    m.keys.press("enter")
+s.needle, s.t          # which one, emulated s from the start of the block
+```
 
 `Rows`: list of 8 text rows plus `.raw` (320 VRAM bytes), `raw_row(r)`,
 `has`, `find`, `text()`, `box_extent(row, col)` (bottom-right corner of the

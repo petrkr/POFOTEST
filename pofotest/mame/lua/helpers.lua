@@ -323,6 +323,77 @@ local function space(tag, name)
   return sp
 end
 
+-- Background text watch (M.expect_start / M.expect_stop): catches text
+-- that is on screen only briefly, e.g. during a key action. A coroutine
+-- checks the 40x8 text VRAM after each write to it (and every 20 ms).
+local expect = nil
+
+local function vram_rows()
+  local sp = space(":hd61830", "videoram")
+  local rows = {}
+  for r = 0, 7 do
+    local t = {}
+    for c = 0, 39 do
+      local b = sp:read_u8(r * 40 + c)
+      t[#t + 1] = (b >= 32 and b < 127) and string.char(b) or " "  -- as Rows
+    end
+    rows[r + 1] = table.concat(t)
+  end
+  return rows
+end
+
+local function expect_end(e)
+  e.done = true
+  if e.tap then e.tap:remove() e.tap = nil end
+  if expect == e then expect = nil end
+end
+
+-- Starts watching for any of `needles` (list of strings, one row each).
+function M.expect_start(needles)
+  if expect then expect_end(expect) end   -- left over by an aborted run
+  local e = { t0 = now(), needles = needles, dirty = true, done = false }
+  e.tap = space(":hd61830", "videoram"):install_write_tap(0, 319, "pofotest_expect",
+    function() e.dirty = true end)
+  local function check()
+    for _, row in ipairs(vram_rows()) do
+      for i, n in ipairs(e.needles) do
+        if row:find(n, 1, true) then return i end
+      end
+    end
+  end
+  e.co = coroutine.create(function()
+    local ok, err = pcall(function()
+      local last = -1
+      while not e.done and not e.seen do
+        local t = now()
+        if e.dirty or t - last >= 0.02 then
+          e.dirty, last = false, t
+          local i = check()
+          if i then e.seen, e.which = t - e.t0, i end
+        end
+        if not e.seen then emu.wait(0.001) end
+      end
+    end)
+    if not ok then e.err = tostring(err) end
+  end)
+  expect = e
+  local ok, err = coroutine.resume(e.co)
+  if not ok then expect_end(e) error(err, 0) end
+end
+
+-- Waits at most `max` s more for a needle and ends the watch. Returns
+-- "SEEN i t" (needle index, emulated s from expect_start) or "NONE".
+function M.expect_stop(max)
+  local e = expect
+  if not e then error("helpers.expect_stop: no watch running") end
+  local deadline = now() + (max or 0)
+  while not e.seen and not e.err and now() < deadline do emu.wait(0.002) end
+  expect_end(e)
+  if e.err then error("helpers.expect: " .. e.err, 0) end
+  if e.seen then return string.format("SEEN %d %.6f", e.which, e.seen) end
+  return "NONE"
+end
+
 -- Hex string of `length` bytes at `addr`.
 function M.read(tag, space_name, addr, length)
   local sp = space(tag, space_name)

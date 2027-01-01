@@ -1,7 +1,9 @@
 """The 40x8 text screen, read from HD61830 VRAM."""
 
 import time
+from contextlib import contextmanager
 
+from pofotest.mame.ctl import lua_str
 from pofotest.mame.graphics import HEIGHT, WIDTH, Bitmap, compare, decode
 
 COLS, ROWS = 40, 8
@@ -27,6 +29,18 @@ class GraphicsTimeout(TimeoutError):
     def __init__(self, msg, bitmap):
         super().__init__(msg)
         self.bitmap = bitmap
+
+
+class Seen:
+    """Result of :meth:`Screen.expect`: ``needle`` that appeared and ``t``,
+    emulated seconds from the start of the watch (None until the block
+    ended)."""
+
+    needle = None
+    t = None
+
+    def __repr__(self):
+        return f"<Seen {self.needle!r} at {self.t}>"
 
 
 class Rows(list):
@@ -170,6 +184,39 @@ class Screen:
                 raise GraphicsTimeout(f"image not reached in {timeout} s: {diff}", b)
             self.m.settle(step)
             waited += step
+
+    @contextmanager
+    def expect(self, *needles, timeout=10.0):
+        """Watch for text that may be on screen only briefly while the block
+        runs, e.g. a message shown during a key action::
+
+            with m.screen.expect("Applied.") as s:
+                m.keys.press("enter")
+            s.needle, s.t
+
+        A coroutine in MAME checks the text VRAM from the start of the block
+        after every write to it (as :meth:`Rows.has`: one row per needle).
+        At the end of the block waits at most ``timeout`` more emulated
+        seconds.
+
+        :yields: :class:`Seen`.
+        :raises ScreenTimeout: none of ``needles`` appeared.
+        """
+        self.m.lua(f"h.expect_start({{{', '.join(lua_str(n) for n in needles)}}})")
+        seen = Seen()
+        try:
+            yield seen
+        except BaseException:
+            try:
+                self.m.lua("h.expect_stop(0)")
+            except Exception:
+                pass
+            raise
+        out = self.m.lua(f"print(h.expect_stop({float(timeout)}))", timeout=60.0 + timeout)
+        f = (out[-1] if out else "NONE").split()
+        if f[0] != "SEEN":
+            raise ScreenTimeout(f"none of {needles!r} appeared", self.read())
+        seen.needle, seen.t = needles[int(f[1]) - 1], float(f[2])
 
     def wait(self, needle, timeout=10.0, step=0.1) -> Rows:
         """Wait until ``needle`` is on screen; returns the screen."""
