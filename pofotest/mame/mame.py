@@ -220,12 +220,17 @@ class Mame:
         """Wait in emulated time."""
         self._need().settle(seconds)
 
-    def wait_idle(self, timeout=IDLE_TIMEOUT) -> None:
+    def wait_idle(self, timeout=IDLE_TIMEOUT) -> bool:
         """Wait in emulated time until the CPU has stayed halted (``hlt``,
         e.g. the ROM's wait for a key) for 40 ms, at most ``timeout``
-        emulated seconds. Returns silently on timeout (busy-polling
-        programs never halt)."""
-        self.lua(f"h.wait_idle({float(timeout)})", timeout=60.0)
+        emulated seconds.
+
+        :returns: True if idle, False on timeout (programs that busy-poll,
+            e.g. a port, never halt: wait for their effect instead, e.g.
+            :meth:`~pofotest.mame.screen.Screen.wait`).
+        """
+        out = self.lua(f"print(h.wait_idle({float(timeout)}))", timeout=60.0)
+        return out[-1:] == ["true"]
 
     def reset(self) -> None:
         """Machine soft reset (MAME API). The command server restarts and

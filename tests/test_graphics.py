@@ -5,6 +5,7 @@ import pytest
 
 from pofotest.mame.graphics import HEIGHT, WIDTH, Bitmap, compare, decode, from_ascii
 from pofotest.mame.mame import Mame
+from pofotest.mame.screen import GraphicsTimeout, Screen
 from test_mame import ROMPATH, _have_pofo
 
 STRIDE = WIDTH // 8
@@ -99,6 +100,45 @@ def test_save_png(tmp_path):
     assert rows[-1] == 0xFE                 # (239, 63)
 
 
+class _FakeMame:
+    """Display RAM that changes to ``later`` after ``after`` settle() calls."""
+
+    class _Memory:
+        def __init__(self, fm):
+            self.fm = fm
+
+        def vram(self, n):
+            return (self.fm.later if self.fm.settled >= self.fm.after else self.fm.first)[:n]
+
+    def __init__(self, first, later, after):
+        self.first, self.later, self.after, self.settled = first, later, after, 0.0
+        self.memory = self._Memory(self)
+
+    def settle(self, s):
+        self.settled += 1
+
+
+def test_wait_graphics_polls_until_match():
+    fm = _FakeMame(_frame(), _frame((6, 0), (8, 1)), after=3)
+    sc = Screen(fm)
+    b = sc.wait_graphics(".#..\n...#", region=(5, 0, 4, 2), timeout=1.0)
+    assert fm.settled == 3 and b.pixel(6, 0)
+    assert sc.wait_graphics(lambda b: b.pixel(8, 1)) == b
+    assert sc.wait_graphics(decode(fm.later)) == b
+
+
+def test_wait_graphics_timeout():
+    fm = _FakeMame(_frame(), _frame(), after=0)
+    with pytest.raises(GraphicsTimeout) as e:
+        Screen(fm).wait_graphics("#", region=(0, 0, 1, 1), timeout=0.3, step=0.1)
+    assert "1 pixel(s) differ" in str(e.value) and e.value.bitmap == decode(_frame())
+    assert fm.settled == 3
+    with pytest.raises(GraphicsTimeout, match="predicate"):
+        Screen(fm).wait_graphics(lambda b: False, timeout=0.0)
+    src = lambda: decode(_frame((0, 0), msb_left=True), msb_left=True)  # noqa: E731
+    assert Screen(fm).wait_graphics("#", region=(0, 0, 1, 1), source=src, timeout=0.0)
+
+
 @pytest.mark.skipif(not _have_pofo(), reason="MAME with pofo ROMs not found")
 def test_lcd_graphics_reads_display_ram(tmp_path):
     frame = _frame(*DOTS)
@@ -107,3 +147,4 @@ def test_lcd_graphics_reads_display_ram(tmp_path):
         m.memory.write(0, frame, space="videoram", tag=":hd61830")
         assert m.memory.vram(len(frame)) == frame
         assert m.screen.lcd_graphics() == decode(frame)
+        assert m.screen.wait_graphics(decode(frame), timeout=0.0) == decode(frame)

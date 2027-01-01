@@ -36,7 +36,7 @@ from pofotest.mame.mame import Mame
 from pofotest.mame.run import Runner
 from pofotest.mame.artifacts import Artifacts
 from pofotest.mame.ctl import Ctl, LuaError, MameGone
-from pofotest.mame.screen import Rows, ScreenTimeout, SINGLE, DOUBLE
+from pofotest.mame.screen import Rows, ScreenTimeout, GraphicsTimeout, SINGLE, DOUBLE
 from pofotest.mame.graphics import Bitmap, decode, from_ascii, compare
 from pofotest.mame.perf import Measurement
 from pofotest.mame.process import supports_exp
@@ -91,8 +91,8 @@ For interactive use without `with`: `m = Mame(window=True, timeout=None).launch(
 | `m.reset()` | soft reset; call `m.boot()` afterwards |
 | `m.throttle(on=True, rate=None)` | speed at run time; `False` = as fast as possible |
 | `m.keys` | `press("down", "enter")`, `combo("atari", "s")`, `type_text`, `type_line`, `release_all`; each returns once the machine is idle again |
-| `m.wait_idle(timeout=4.0)` | emulated wait until the CPU stayed halted for 40 ms (returns on timeout: busy-polling programs never halt) |
-| `m.screen` | `read() -> Rows`, `wait(needle)`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`, `lcd_graphics() -> Bitmap`; `repr`/`print` draws the screen; timeouts raise `ScreenTimeout` |
+| `m.wait_idle(timeout=4.0)` | emulated wait until the CPU stayed halted for 40 ms; True, or False on timeout (programs that busy-poll, e.g. a port, never halt: wait for their effect with `m.screen.wait*` instead) |
+| `m.screen` | `read() -> Rows`, `wait(needle)`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`, `lcd_graphics() -> Bitmap`, `wait_graphics(expected, region, timeout, step, source)`; `repr`/`print` draws the screen; timeouts raise `ScreenTimeout` / `GraphicsTimeout` |
 | `m.memory` | `read`, `read_seg(seg, off, n)`, `write`, `vram`, `screenshot` |
 | `m.perf` | `measure(...)`: see Measurements |
 | `m.rom` | `fileserver_start`, `fileserver_exit`, `format_drive` |
@@ -145,12 +145,24 @@ same way. `Bitmap`: `pixel(x, y)`, `crop(region)`, `to_ascii(region)`,
 `#`/`.` art; `compare(got, expected, region=None)` returns None or a
 readable side-by-side diff (`region = (x, y, w, h)`).
 
+`m.screen.wait_graphics(expected, region=None, timeout=10.0, step=0.1,
+source=None)` polls in emulated time like the text waits (independent of
+HALT) until the image matches; `expected` is a `Bitmap`, ASCII art or
+`callable(bitmap) -> bool`, `source` a `callable() -> Bitmap` (default
+`lcd_graphics`). On timeout it raises `GraphicsTimeout` (`.bitmap`, the
+message holds the diff).
+
 ```python
-from pofotest.mame.graphics import compare
+from pofotest.mame.graphics import compare, decode
 assert compare(m.screen.lcd_graphics(), """
     .##.
     #..#
 """, region=(10, 5, 4, 2)) is None
+m.screen.wait_graphics("""
+    .##.
+    #..#
+""", region=(10, 5, 4, 2), timeout=2.0,
+    source=lambda: decode(m.memory.read_seg(0xB000, 0, 1920), msb_left=True))
 ```
 
 ### Measurements: `perf`

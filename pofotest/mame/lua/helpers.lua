@@ -61,7 +61,7 @@ local perf = nil          -- running measurement (M.perf_start)
 local function now() return manager.machine.time:as_double() end
 
 -- Waits until the CPU halted for `need` samples of 5 ms in a row, at most
--- `max` emulated seconds.
+-- `max` emulated seconds; true if it did.
 local function halted(need, max)
   local cpu = manager.machine.devices[CPU]
   local quiet, n = 0, 0
@@ -70,12 +70,13 @@ local function halted(need, max)
     n = n + 1
     if cpu.state["HALT"].value == 1 then quiet = quiet + 1 else quiet = 0 end
   end
+  return quiet >= need
 end
 
--- Waits until the CPU stayed halted for 40 ms, at most `max` s (default 4;
--- programs that busy-poll the keyboard never halt).
+-- Waits until the CPU stayed halted for 40 ms, at most `max` s (default 4);
+-- false on timeout (programs that busy-poll never halt).
 function M.wait_idle(max)
-  halted(8, max or 4.0)
+  return halted(8, max or 4.0)
 end
 
 -- Runs fn(k) with read taps on 8000h (ack) and 8040h (timestamp) that

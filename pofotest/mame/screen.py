@@ -2,7 +2,7 @@
 
 import time
 
-from pofotest.mame.graphics import HEIGHT, WIDTH, Bitmap, decode
+from pofotest.mame.graphics import HEIGHT, WIDTH, Bitmap, compare, decode
 
 COLS, ROWS = 40, 8
 
@@ -18,6 +18,15 @@ class ScreenTimeout(TimeoutError):
     def __init__(self, msg, rows):
         super().__init__(f"{msg}\n" + "\n".join(f"|{r}|" for r in rows))
         self.rows = rows
+
+
+class GraphicsTimeout(TimeoutError):
+    """Expected image did not appear; ``.bitmap`` is the last image, the
+    message holds the :func:`~pofotest.mame.graphics.compare` diff."""
+
+    def __init__(self, msg, bitmap):
+        super().__init__(msg)
+        self.bitmap = bitmap
 
 
 class Rows(list):
@@ -129,6 +138,38 @@ class Screen:
                 waited += step
             else:
                 time.sleep(step)
+
+    def wait_graphics(self, expected, region=None, timeout=10.0, step=0.1,
+                      source=None) -> Bitmap:
+        """Poll in emulated time until the image matches; independent of
+        HALT (works with programs that never halt). Returns the image.
+
+        :param expected: :class:`~pofotest.mame.graphics.Bitmap`, ASCII art
+            (see :func:`~pofotest.mame.graphics.from_ascii`) or
+            ``callable(bitmap) -> bool``.
+        :param region: ``(x, y, w, h)`` compared with a Bitmap/ASCII
+            ``expected`` (a callable gets the whole image).
+        :param source: ``callable() -> Bitmap``, default
+            :meth:`lcd_graphics`; e.g. a program's own frame buffer:
+            ``lambda: decode(m.memory.read_seg(0xB000, 0, 1920), msb_left=True)``.
+        :raises GraphicsTimeout: after ``timeout`` emulated seconds.
+        """
+        source = source or self.lcd_graphics
+        waited = 0.0
+        while True:
+            b = source()
+            if callable(expected):
+                if expected(b):
+                    return b
+                diff = "predicate still false"
+            else:
+                diff = compare(b, expected, region)
+                if diff is None:
+                    return b
+            if waited >= timeout:
+                raise GraphicsTimeout(f"image not reached in {timeout} s: {diff}", b)
+            self.m.settle(step)
+            waited += step
 
     def wait(self, needle, timeout=10.0, step=0.1) -> Rows:
         """Wait until ``needle`` is on screen; returns the screen."""

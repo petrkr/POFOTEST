@@ -59,3 +59,8 @@ def test_abort_then_measure_again(m):
     with m.perf.measure(watch=[LCD]) as r:
         m.keys.press("enter")
     assert r.end == "idle" and r.writes[0][2] > 0
+
+
+def test_wait_idle_result(m):
+    assert m.wait_idle() is True            # DOS prompt: waits for a key
+    assert m.wait_idle(0.0) is False        # no time to see 40 ms of halt
