@@ -8,6 +8,7 @@ from pofotest.mame._boot import check_card_id  # noqa: F401  (re-export)
 from pofotest.mame.ctl import Ctl
 from pofotest.mame.keys import Keys
 from pofotest.mame.memory import Memory
+from pofotest.mame.perf import Perf
 from pofotest.mame.rom import Rom
 from pofotest.mame.screen import Screen
 
@@ -15,6 +16,10 @@ _DEFAULTS = dict(mame=None, rompath=None, window=False,
                  nvram="fresh", card_a=None, exp=None, extra_args=(),
                  run_dir=None, run_base=None, timeout=240, hold=False,
                  cmd_timeout=30.0, ready_timeout=15.0)
+
+#: default of :meth:`Mame.wait_idle`: max emulated seconds to wait for the
+#: CPU to go idle (programs that poll the keyboard never halt)
+IDLE_TIMEOUT = 4.0
 
 
 class Mame:
@@ -65,6 +70,7 @@ class Mame:
         self.keys = Keys(self)
         self.screen = Screen(self)
         self.memory = Memory(self)
+        self.perf = Perf(self)
         self.rom = Rom(self)
 
     # -- lifecycle -----------------------------------------------------------
@@ -213,6 +219,13 @@ class Mame:
     def settle(self, seconds) -> None:
         """Wait in emulated time."""
         self._need().settle(seconds)
+
+    def wait_idle(self, timeout=IDLE_TIMEOUT) -> None:
+        """Wait in emulated time until the CPU has stayed halted (``hlt``,
+        e.g. the ROM's wait for a key) for 40 ms, at most ``timeout``
+        emulated seconds. Returns silently on timeout (busy-polling
+        programs never halt)."""
+        self.lua(f"h.wait_idle({float(timeout)})", timeout=60.0)
 
     def reset(self) -> None:
         """Machine soft reset (MAME API). The command server restarts and

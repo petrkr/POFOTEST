@@ -1,7 +1,7 @@
 -- POFOTEST Lua helpers (loaded by server.lua, visible to chunks as `h`).
 --
--- Low level only: keys, memory, VRAM, screenshot, watchdog, exit.
--- Sequencing/waiting on the screen is done by the Python side.
+-- Low level only: keys (ROM-paced), memory, VRAM, screenshot, watchdog,
+-- exit. Sequencing/waiting on the screen is done by the Python side.
 
 local M = {}
 
@@ -51,29 +51,251 @@ function M.find_field(tag, name)
   return f
 end
 
-function M.tap(field, hold, gap)
-  field:set_value(1)
-  emu.wait(hold or 0.05)
-  field:set_value(0)
-  emu.wait(gap or 0.1)
+-- Key injection, paced by the ROM instead of fixed waits (findings: see
+-- pofotest/mame/keys.py). The ASIC scans the matrix at 600 Hz (one row per
+-- tick), latches one change (make: row*8+col, break: 0x80|...) and raises
+-- the keyboard IRQ (pofo_asic.cpp). A further change before the ROM read
+-- the latch at 8000h overwrites it, so every change waits for that read.
+local CPU = ":u1"
+local perf = nil          -- running measurement (M.perf_start)
+local function now() return manager.machine.time:as_double() end
+
+-- Waits until the CPU halted for `need` samples of 5 ms in a row, at most
+-- `max` emulated seconds.
+local function halted(need, max)
+  local cpu = manager.machine.devices[CPU]
+  local quiet, n = 0, 0
+  while quiet < need and n < max * 200 do
+    emu.wait(0.005)
+    n = n + 1
+    if cpu.state["HALT"].value == 1 then quiet = quiet + 1 else quiet = 0 end
+  end
 end
 
-function M.press(name, hold, gap)
-  M.tap(M.key(name), hold, gap)
+-- Waits until the CPU stayed halted for 40 ms, at most `max` s (default 4;
+-- programs that busy-poll the keyboard never halt).
+function M.wait_idle(max)
+  halted(8, max or 4.0)
+end
+
+-- Runs fn(k) with read taps on 8000h (ack) and 8040h (timestamp) that
+-- exist only during the call: the ROM polls 8040h all the time. k.set(f, v),
+-- k.tap(f), k.hold(fields), k.release(fields).
+local function with_keys(fn)
+  local io = manager.machine.devices[CPU].spaces["io"]
+  local makes, breaks, stamp, expect = 0, 0, -1, false
+  -- latch reads: bit 7 tells a make (press) from a break (release)
+  local tp = io:install_read_tap(0x8000, 0x8000, "pofotest_kack", function(_, d)
+    if d & 0x80 == 0 then makes = makes + 1 else breaks = breaks + 1 end
+    expect = true
+  end)
+  -- timestamp read by the handler run right after the ack
+  local tp2 = io:install_read_tap(0x8040, 0x8040, "pofotest_kstamp", function(_, d)
+    if expect then stamp = d expect = false end
+  end)
+  local k = {}
+  -- Sets field `f` to `v` and waits (at most 1 s) until the ROM read the
+  -- latched make (v = 1) or break (v = 0).
+  function k.set(f, v)
+    local function acks() return v == 1 and makes or breaks end
+    local a = acks()
+    if perf then perf.keys[#perf.keys + 1] = { now() - perf.t0, v } end
+    f:set_value(v)
+    local n = 0
+    while acks() == a and n < 1000 do emu.wait(0.001) n = n + 1 end
+  end
+  function k.tap(f) k.set(f, 1) k.set(f, 0) end
+  function k.release(fields)
+    for _, f in ipairs(fields) do k.set(f, 0) end
+  end
+  -- Presses modifiers. The 8-bit 2 Hz timestamp must not wrap between a
+  -- modifier and the key, or the ROM drops the modifier (Shift+; gives ;):
+  -- at FFh release and press again after the wrap.
+  function k.hold(fields)
+    for _ = 1, 20 do
+      local wrap = false
+      for _, f in ipairs(fields) do
+        k.set(f, 1)
+        if stamp == 0xFF then wrap = true end
+      end
+      if not wrap then return end
+      k.release(fields)
+      emu.wait(0.6)
+    end
+  end
+  local ok, err = pcall(fn, k)
+  tp:remove()
+  tp2:remove()
+  if not ok then error(err, 0) end
+end
+
+local function fields(names)
+  local fs = {}
+  for _, n in ipairs(names) do fs[#fs + 1] = M.key(n) end
+  return fs
+end
+
+-- Tap key `name` (see M.key).
+function M.press(name)
+  local f = M.key(name)
+  with_keys(function(k) k.tap(f) end)
 end
 
 -- Hold all `mods` (list of key names), tap `name`, release.
-function M.combo(mods, name, hold, gap)
-  local held = {}
-  for _, m in ipairs(mods) do
-    local f = M.key(m)
-    f:set_value(1)
-    held[#held + 1] = f
+function M.combo(mods, name)
+  local fs, f = fields(mods), M.key(name)
+  with_keys(function(k)
+    k.hold(fs)
+    k.tap(f)
+    k.release(fs)
+  end)
+end
+
+-- Character -> field, shifted. Field names are "x  X" (unshifted, shifted).
+local char_cache = {}
+local function char_field(c)
+  if c == "\n" then return M.key("Enter"), false end
+  if c == " " then return M.key("Space"), false end
+  local hit = char_cache[c]
+  if hit then return hit[1], hit[2] end
+  for pass = 1, 2 do
+    for _, port in pairs(manager.machine.ioport.ports) do
+      for name, f in pairs(port.fields) do
+        local split = #name == 4 and name:sub(2, 3) == "  "
+        local found
+        if pass == 1 then
+          found = name == c or (split and name:sub(1, 1) == c)
+        else
+          found = split and name:sub(4, 4) == c
+        end
+        if found then
+          char_cache[c] = { f, pass == 2 }
+          return f, pass == 2
+        end
+      end
+    end
   end
-  emu.wait(hold or 0.05)
-  M.tap(M.key(name), hold, 0.02)
-  for _, f in ipairs(held) do f:set_value(0) end
-  emu.wait(gap or 0.1)
+  error("helpers.type_text: no key for '" .. c .. "'")
+end
+
+-- Types `text` key by key (Shift for shifted characters), waiting for the
+-- CPU to go idle after each character (the ROM key buffer holds 15 keys).
+function M.type_text(text)
+  local shift = { M.key("Left Shift") }
+  local keys = {}
+  for i = 1, #text do
+    local f, shifted = char_field(text:sub(i, i))
+    keys[i] = { f, shifted }
+  end
+  with_keys(function(k)
+    for _, c in ipairs(keys) do
+      if c[2] then k.hold(shift) end
+      k.tap(c[1])
+      if c[2] then k.release(shift) end
+      halted(8, 2)
+    end
+  end)
+end
+
+function M.type_line(text)
+  M.type_text(text .. "\n")
+end
+
+-- Measurement in the background: a coroutine of its own keeps sampling
+-- while other commands (key presses, waits) run. Times are emulated
+-- seconds from perf_start. Records HALT (idle), key changes made by the
+-- helpers above, writes to `watch` ranges and, with `profile`, CS:IP.
+local function perf_end(p)
+  p.done = true
+  for _, tp in ipairs(p.taps) do tp:remove() end
+  p.taps = {}
+  if perf == p then perf = nil end
+end
+
+-- opts: period (s, default 0.0005), profile, timeline (bools),
+-- watch = {{space, lo, hi}, ...} (write taps on the CPU's spaces).
+function M.perf_start(opts)
+  opts = opts or {}
+  if perf then perf_end(perf) end         -- left over by an aborted run
+  local cpu = manager.machine.devices[CPU]
+  local p = {
+    t0 = now(), period = opts.period or 0.0005, profile = opts.profile,
+    timeline = opts.timeline, taps = {}, keys = {}, writes = {},
+    samples = {}, tl = {}, streak = nil, done = false, err = nil,
+  }
+  for i, w in ipairs(opts.watch or {}) do
+    local st = { count = 0 }
+    p.writes[i] = st
+    p.taps[i] = cpu.spaces[w[1]]:install_write_tap(w[2], w[3], "pofotest_perf" .. i,
+      function()
+        local t = now() - p.t0
+        st.first = st.first or t
+        st.last = t
+        st.count = st.count + 1
+        p.last_w = t
+      end)
+  end
+  -- `streak`: start of the current run of samples with the CPU halted
+  local function sample()
+    while not p.done do
+      local t = now() - p.t0
+      if cpu.state["HALT"].value == 1 then
+        p.streak = p.streak or t
+      else
+        p.streak = nil
+        if p.profile then
+          local cs, ip = cpu.state["CS"].value, cpu.state["IP"].value
+          local k = cs * 65536 + ip
+          p.samples[k] = (p.samples[k] or 0) + 1
+          if p.timeline then p.tl[#p.tl + 1] = string.format("T %.6f %d %d", t, cs, ip) end
+        end
+      end
+      emu.wait(p.period)
+    end
+  end
+  p.co = coroutine.create(function()
+    local ok, e = pcall(sample)
+    if not ok then p.err = tostring(e) end
+  end)
+  perf = p
+  local ok, e = coroutine.resume(p.co)
+  if not ok then perf_end(p) error(e, 0) end
+end
+
+-- Waits until the CPU stayed halted for 40 ms or, with `quiet` (s), until
+-- no watched write for `quiet` after at least one (programs that never
+-- halt); at most `max` s (default 4). Ends the measurement and returns
+-- lines: "END quiet|idle|timeout" (`quiet` wins if both hold), "IDLE t"
+-- (start of the current 40 ms halt, -1 if the CPU is not idle), "K t v" per key change, "W i first last count" per
+-- watch range, "S cs ip n" per CS:IP, "T t cs ip" per timeline sample.
+function M.perf_stop(max, quiet)
+  local p = perf
+  if not p then error("helpers.perf_stop: no measurement running") end
+  local deadline = now() + (max or 4.0)
+  local function idle() return p.streak and now() - p.t0 - p.streak >= 0.04 end
+  local function still()
+    return quiet and p.last_w and now() - p.t0 - p.last_w >= quiet
+  end
+  local why
+  while not p.err do
+    if still() then why = "quiet" break end
+    if idle() then why = "idle" break end
+    if now() >= deadline then why = "timeout" break end
+    emu.wait(0.002)
+  end
+  local t_idle = idle() and p.streak or -1
+  perf_end(p)
+  if p.err then error("helpers.perf: " .. p.err, 0) end
+  local out = { "END " .. why, string.format("IDLE %.6f", t_idle) }
+  for _, k in ipairs(p.keys) do out[#out + 1] = string.format("K %.6f %d", k[1], k[2]) end
+  for i, st in ipairs(p.writes) do
+    out[#out + 1] = string.format("W %d %.6f %.6f %d", i, st.first or -1, st.last or -1, st.count)
+  end
+  for k, n in pairs(p.samples) do
+    out[#out + 1] = string.format("S %d %d %d", k // 65536, k % 65536, n)
+  end
+  for _, l in ipairs(p.tl) do out[#out + 1] = l end
+  return out
 end
 
 function M.release_all()
@@ -82,17 +304,6 @@ function M.release_all()
       if not f.is_analog then f:clear_value() end
     end
   end
-end
-
--- natkeyboard; waits until the posting queue is drained.
-function M.type_text(text)
-  local nk = manager.machine.natkeyboard
-  nk:post(text)
-  while nk.is_posting do emu.wait(0.05) end
-end
-
-function M.type_line(text)
-  M.type_text(text .. "\n")
 end
 
 function M.soft_reset()

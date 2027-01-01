@@ -32,19 +32,36 @@ CARD_FILE = ("nvram", "pofo", "ccma_ram")
 Started = namedtuple("Started", "run_dir cmd_dir proc lock killer")
 
 
-def _lock_path():
+#: ``-exp`` devices that listen on a fixed TCP port: one MAME per port
+TCP_EXP = {"smartcable": 9997, "pofo_bridge": 9999}
+
+
+def _lock_path(port):
     base = os.getenv("XDG_RUNTIME_DIR") or "/tmp"
-    return os.path.join(base, "pofotest.lock")
+    return os.path.join(base, f"pofotest-tcp{port}.lock")
 
 
-def acquire_instance_lock():
-    """Host-wide single-instance lock; returns the open lock file."""
-    f = open(_lock_path(), "w")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        f.close()
-        raise RuntimeError(f"another pofotest MAME is running ({_lock_path()})") from None
+def acquire_exp_lock(exp):
+    """Host-wide lock of the TCP port of ``exp`` (see :data:`TCP_EXP`);
+    None for other devices, any number of those instances may run. Waits
+    ``$POFOTEST_LOCK_WAIT`` seconds (default 600) for a busy port.
+    Returns the open lock file or None."""
+    port = TCP_EXP.get(exp)
+    if port is None:
+        return None
+    path = _lock_path(port)
+    f = open(path, "w")
+    deadline = time.monotonic() + float(os.getenv("POFOTEST_LOCK_WAIT", "600"))
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                f.close()
+                raise RuntimeError(f"TCP port {port} of -exp {exp} is busy: "
+                                   f"another pofotest MAME runs ({path})") from None
+            time.sleep(0.5)
     f.write(str(os.getpid()))
     f.flush()
     return f
@@ -176,13 +193,14 @@ def prepare_nvram(run_dir, nvram, card_a):
 
 def start(*, mame, rompath, window, nvram, card_a, exp, extra_args,
           run_dir, run_base, timeout) -> Started:
-    """Take the instance lock, prepare the run dir and spawn MAME.
+    """Take the TCP port lock (:func:`acquire_exp_lock`), prepare the run
+    dir and spawn MAME.
 
     ``timeout`` (wall seconds or None) arms a kill timer (+30 s grace).
     """
     if exp and not supports_exp(mame, exp):
         raise RuntimeError(f"{mame} has no -exp {exp} for pofo")
-    lock = acquire_instance_lock()
+    lock = acquire_exp_lock(exp)
     try:
         if run_dir is None:
             if nvram == "keep":
@@ -213,7 +231,8 @@ def start(*, mame, rompath, window, nvram, card_a, exp, extra_args,
             killer.start()
         return Started(run_dir, cmd_dir, proc, lock, killer)
     except BaseException:
-        lock.close()
+        if lock:
+            lock.close()
         raise
 
 

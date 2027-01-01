@@ -9,12 +9,14 @@ Standalone: knows nothing about any project protocol or build variants.
 ```
 pofotest/
   mame/mame.py      Mame: launch/attach/close, boot, reset, throttle, lua/eval/settle
-  mame/process.py   command line, hermetic dirs, NVRAM/card prep, 1-instance lock
+  mame/process.py   command line, hermetic dirs, NVRAM/card prep, TCP port lock
   mame/ctl.py       Lua command channel (cmd_<n>.lua -> out), internal
-  mame/lua/         server.lua (-autoboot_script), helpers.lua (keys, memory, VRAM, ...)
+  mame/lua/         server.lua (-autoboot_script), helpers.lua (keys, perf, memory, VRAM, ...)
   mame/screen.py    Screen (m.screen), Rows (40x8 text + raw VRAM, box_extent)
-  mame/keys.py      Keys (m.keys)
+  mame/graphics.py  Bitmap: 240x64 graphics LCD, decode, ASCII art, compare, PNG
+  mame/keys.py      Keys (m.keys), paced by the ROM
   mame/memory.py    Memory (m.memory)
+  mame/perf.py      Perf (m.perf): emulated-time measurements around any action
   mame/rom.py       Rom (m.rom): built-in ROM UI actions
   mame/run.py       Runner: run a program via RUN.BAT (BEGIN/END)
   mame/artifacts.py Artifacts: per-test screenshots/text/VRAM
@@ -35,6 +37,8 @@ from pofotest.mame.run import Runner
 from pofotest.mame.artifacts import Artifacts
 from pofotest.mame.ctl import Ctl, LuaError, MameGone
 from pofotest.mame.screen import Rows, ScreenTimeout, SINGLE, DOUBLE
+from pofotest.mame.graphics import Bitmap, decode, from_ascii, compare
+from pofotest.mame.perf import Measurement
 from pofotest.mame.process import supports_exp
 from pofotest import card, smartcable, portbridge
 ```
@@ -45,13 +49,17 @@ from pofotest import card, smartcable, portbridge
   explicit and at run time only: `m.throttle(False)`.
 - Every wait polls the screen in emulated time (`emu.wait` inside MAME):
   no fixed delays, no `-seconds_to_run`.
+- Keys are paced by the machine, not by delays: each key change waits
+  until the ROM read it (see Keyboard below).
 - Hermetic: each run has its own `ini/`, `cfg/`, `nvram/`, ... in the run
   directory; `~/.mame/*.ini` is never read (ROM path defaults to
   `$MAME_ROMPATH`, else `~/.mame/roms`). The MAME warning screen is skipped
   via `skip_warnings 1` + `<ui_warnings>` in `cfg/pofo.cfg`, whose feature
   list is taken from `-listxml` of the binary used.
-- One pofotest MAME at a time (`$XDG_RUNTIME_DIR/pofotest.lock`); one
-  client per instance.
+- Any number of pofotest MAMEs in parallel, except `-exp smartcable` /
+  `pofo_bridge` (fixed TCP port 9997 / 9999): one per port, a second one
+  waits up to `$POFOTEST_LOCK_WAIT` s (default 600) for
+  `$XDG_RUNTIME_DIR/pofotest-tcp<port>.lock`. One client per instance.
 
 ## Library
 
@@ -82,14 +90,16 @@ For interactive use without `with`: `m = Mame(window=True, timeout=None).launch(
 | `m.boot(language, date, time, card_id, timeout, trace)` | boot to the DOS prompt from what is on screen (BIOS, language, date/time prompts); returns the drive letter; `card_id` checks the test card's `POFOTEST <id>` line |
 | `m.reset()` | soft reset; call `m.boot()` afterwards |
 | `m.throttle(on=True, rate=None)` | speed at run time; `False` = as fast as possible |
-| `m.keys` | `press("down", "enter")`, `combo("atari", "s")`, `type_text`, `type_line`, `release_all` |
-| `m.screen` | `read() -> Rows`, `wait(needle)`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`; `repr`/`print` draws the screen; timeouts raise `ScreenTimeout` |
-| `m.memory` | `read`, `write`, `vram`, `screenshot` |
+| `m.keys` | `press("down", "enter")`, `combo("atari", "s")`, `type_text`, `type_line`, `release_all`; each returns once the machine is idle again |
+| `m.wait_idle(timeout=4.0)` | emulated wait until the CPU stayed halted for 40 ms (returns on timeout: busy-polling programs never halt) |
+| `m.screen` | `read() -> Rows`, `wait(needle)`, `wait_any`, `wait_gone`, `wait_change`, `wait_prompt`, `lcd_graphics() -> Bitmap`; `repr`/`print` draws the screen; timeouts raise `ScreenTimeout` |
+| `m.memory` | `read`, `read_seg(seg, off, n)`, `write`, `vram`, `screenshot` |
+| `m.perf` | `measure(...)`: see Measurements |
 | `m.rom` | `fileserver_start`, `fileserver_exit`, `format_drive` |
 | `m.lua(code)`, `m.eval(expr)`, `m.settle(s)` | Lua chunk -> printed lines, expression -> str, emulated wait; Lua errors raise `LuaError` |
 | `m.run_dir`, `m.proc`, `m.ctl`, `m.alive()`, `m.wait()` | |
 
-`Keys(m)`, `Screen(m)`, `Memory(m)`, `Rom(m)` also work standalone.
+`Keys(m)`, `Screen(m)`, `Memory(m)`, `Rom(m)`, `Perf(m)` also work standalone.
 
 `Rows`: list of 8 text rows plus `.raw` (320 VRAM bytes), `raw_row(r)`,
 `has`, `find`, `text()`, `box_extent(row, col)` (bottom-right corner of the
@@ -111,6 +121,68 @@ single/double box whose top-left corner is at `(row, col)`, or None).
 Run directory: `cmd/` (command channel), `nvram/pofo/ccma_ram` (A: card),
 `console.log` (MAME output), `ctl.log` (sent chunks and replies),
 `pofotest.json`, `artifacts/`.
+
+### Keyboard
+
+The ASIC scans the matrix at 600 Hz, latches one change (make/break) and
+raises the keyboard IRQ; a further change before the ROM read the latch
+at 8000h overwrites it. So every key change waits for that read (make or
+break, by bit 7), no fixed hold/gap times. Modifiers are pressed again
+when the 8040h timestamp wraps (the ROM drops Shift there). `press` and
+`combo` end with `wait_idle`; `type_text` waits for idle after every
+character (the ROM key buffer holds 15 keys). Characters without a key
+field (`*`, `'`, `"`, `_`) cannot be typed.
+
+### Graphics LCD: `graphics`
+
+`m.screen.lcd_graphics()` decodes the 1920 bytes of HD61830 display RAM
+(240x64, display start address assumed 0). `decode(data, width=240,
+height=64, msb_left=False)`: HD61830 RAM has the leftmost pixel in bit 0,
+a RAM frame buffer (e.g. B000) usually in bit 7 (`msb_left=True`); with
+`m.memory.read_seg(0xB000, 0, 1920)` a program's own buffer compares the
+same way. `Bitmap`: `pixel(x, y)`, `crop(region)`, `to_ascii(region)`,
+`save_png(path)`, `==`. `from_ascii(text)` builds expected images from
+`#`/`.` art; `compare(got, expected, region=None)` returns None or a
+readable side-by-side diff (`region = (x, y, w, h)`).
+
+```python
+from pofotest.mame.graphics import compare
+assert compare(m.screen.lcd_graphics(), """
+    .##.
+    #..#
+""", region=(10, 5, 4, 2)) is None
+```
+
+### Measurements: `perf`
+
+```python
+with m.perf.measure(watch=[("io", 0x8010, 0x8011)], profile=True) as r:
+    m.keys.press("enter")
+latency = r.idle - r.first_key
+```
+
+The measurement runs in MAME in the background (a Lua coroutine of its
+own), so the block may hold any API calls. At the end of the block it
+waits until the CPU stayed halted for 40 ms, or with `quiet=s` until no
+watched write for `s` (programs that never halt), at most `timeout`
+(default 4) emulated seconds. Times are emulated seconds from the start
+of the measurement; emulation also runs between commands, so use
+`r.first_key` as the reference.
+
+| `measure(...)` option | |
+|---|---|
+| `watch` | `[(space, lo, hi)]` write taps on the CPU, e.g. `("io", 0x8010, 0x8011)`, `("program", 0xB0000, 0xB0FFF)` |
+| `profile`, `timeline` | sample CS:IP while the CPU runs; `timeline` keeps them in time order |
+| `period` | sampling period (default 0.0005) |
+| `quiet`, `timeout` | end conditions, see above |
+
+| `Measurement` | |
+|---|---|
+| `end` | `"quiet"` (wins if both hold), `"idle"`, `"timeout"` |
+| `idle` | start of the final 40 ms halt; None if the CPU was not idle |
+| `keys`, `first_key` | `[(t, 1 = press / 0 = release)]` of every key change by `m.keys` |
+| `writes` | per `watch` range `(first, last, count)`; `(None, None, 0)` without writes |
+| `samples`, `timeline` | `{(cs, ip): n}`, `[(t, cs, ip)]` |
 
 ### Programs: `Runner`
 
@@ -211,6 +283,7 @@ pofotest_exp = smartcable
 | `POFOTEST_HOLD=1` | window mode: leave MAME open after the session |
 | `POFOTEST_KEEP_RUN=1` | keep NVRAM in the run dir |
 | `POFOTEST_TIMEOUT`, `POFOTEST_READY_TIMEOUT` | override the ini values |
+| `POFOTEST_LOCK_WAIT` | seconds to wait for a busy smartcable/bridge TCP port (600) |
 | `MAME`, `MAME_ROMPATH` | binary (e.g. a patched build) and ROM path |
 
 Fixtures: `pofo_cfg`, `mame` (session `Mame`, launched and booted),
@@ -228,4 +301,7 @@ the session runs without it and tests using `smartcable`/`portbridge`/
 ```sh
 make -f pofotest.mk pofotest-venv      # or any venv with pytest
 .venv/bin/python -m pytest             # MAME tests skip without MAME + pofo ROMs
+POFOTEST_STRESS=300 .venv/bin/python -m pytest tests/test_keys_stress.py
+                                       # opt-in key injection stress test: types
+                                       # at the prompt for 300 emulated s (~7 s)
 ```

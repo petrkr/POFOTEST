@@ -2,6 +2,8 @@
 
 import time
 
+from pofotest.mame.graphics import HEIGHT, WIDTH, Bitmap, decode
+
 COLS, ROWS = 40, 8
 
 #: ROM box-drawing codes (CP437): top-left, top-right, bottom-left,
@@ -92,6 +94,13 @@ class Screen:
 
     def read(self) -> Rows:
         return Rows.from_vram(self.m.memory.vram(COLS * ROWS))
+
+    def lcd_graphics(self) -> Bitmap:
+        """240x64 graphics-mode LCD from HD61830 display RAM.
+
+        Assumes display start address 0 (start registers are not read).
+        """
+        return decode(self.m.memory.vram(WIDTH * HEIGHT // 8))
 
     def __repr__(self):
         return str(self)

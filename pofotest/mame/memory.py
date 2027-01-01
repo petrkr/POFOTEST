@@ -20,6 +20,10 @@ class Memory:
         self.m.lua(f"h.write({lua_str(tag)}, {lua_str(space)}, {int(addr)}, "
                    f"{lua_str(bytes(data).hex())})")
 
+    def read_seg(self, seg, off, length, space="program", tag=CPU) -> bytes:
+        """:meth:`read` at real-mode ``seg:off`` (``seg * 16 + off``)."""
+        return self.read(int(seg) * 16 + int(off), length, space, tag)
+
     def vram(self, length=320) -> bytes:
         """HD61830 VRAM (device-local space; 320 B = 40x8 text)."""
         return bytes.fromhex(self.m.eval(f"h.vram({int(length)})"))
